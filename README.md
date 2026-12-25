@@ -72,6 +72,23 @@ The text starts with a space and has a line break after each segment, so apps ma
 
 **Silence:** Whisper can invent words when nobody speaks. In the test, one second of silence came back as "Thank you." There is no fix for this in the server.
 
+## Performance
+
+Measured on 2026-12-25 on the RTX 4050 laptop, plugged in, with little else using the graphics card. The recordings were a clear English computer voice. Times are from sending the recording to getting the text.
+
+| Recording | Language detected | `language=en` |
+|---|---|---|
+| 2 seconds | 0.30 s | 0.17 s |
+| 5 seconds | 0.33 s | 0.20 s |
+| 17 seconds | 0.47 s | 0.34 s |
+| 70 seconds | 1.35 s | 1.21 s |
+| 5 seconds, after a 6-second pause | about 0.6 s | about 0.4 s |
+
+The first four rows are the median of 6 requests in a row. The last row is from 3 requests, and is closest to normal use with a voice companion.
+
+- Setting `language` saves about 0.15 seconds. Leave it out if you switch between languages.
+- Not measured: on battery, with other AI programs or games running, with real microphone speech, or in Malay.
+
 ## Connect Elaina
 
 1. Settings → Providers → transcription group → **OpenAI Compatible**.
