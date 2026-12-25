@@ -1,0 +1,7 @@
+# Large downloads; see README.md for links and hashes
+/bin/
+/bin-old/
+/models/
+
+# Written at each start
+/server.log
