@@ -4,6 +4,7 @@
 $Root   = $PSScriptRoot
 $Exe    = Join-Path $Root 'bin\whisper-server.exe'
 $Model  = Join-Path $Root 'models\ggml-large-v3-turbo-q5_0.bin'
+$Vad    = Join-Path $Root 'models\ggml-silero-v6.2.0.bin'   # finds speech, so silence gives no text
 $Log    = Join-Path $Root 'server.log'
 $Port   = 8178
 $Health = "http://127.0.0.1:$Port/health"
@@ -81,7 +82,7 @@ if (-not $isFirst) {
     exit 0
 }
 
-foreach ($file in $Exe, $Model) {
+foreach ($file in $Exe, $Model, $Vad) {
     if (-not (Test-Path -LiteralPath $file)) {
         Unlock-Start
         Show-Message "Missing file: $file"
@@ -101,8 +102,9 @@ if (-not $server) {
         exit 1
     }
 
+    # The server wraps lines after 60 characters, also in the middle of a word. --max-len and --split-on-word prevent it.
     # cmd.exe only joins normal output and errors into one log file. It closes when the server stops.
-    $command = "`"$Exe`" -m `"$Model`" -l auto --host 127.0.0.1 --port $Port --inference-path /v1/audio/transcriptions"
+    $command = "`"$Exe`" -m `"$Model`" -l auto --max-len 2000 --split-on-word --vad --vad-model `"$Vad`" --host 127.0.0.1 --port $Port --inference-path /v1/audio/transcriptions"
     $launcher = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /c `"$command > `"$Log`" 2>&1`"" `
         -WorkingDirectory (Split-Path $Exe) -WindowStyle Hidden -PassThru
     [void]$launcher.Handle   # keeps the exit code readable later

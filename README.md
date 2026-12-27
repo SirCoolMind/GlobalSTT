@@ -6,6 +6,7 @@ One speech-to-text server for the personal apps on this laptop. An app sends a r
 |---|---|
 | Server | `whisper-server.exe` from whisper.cpp v1.9.2 (Windows x64, CUDA 12.4) |
 | Model | `ggml-large-v3-turbo-q5_0.bin`: Whisper large-v3-turbo, compressed |
+| Silence detector | `ggml-silero-v6.2.0.bin`: finds the parts with speech, on the processor |
 | Hardware | NVIDIA RTX 4050. Uses about 0.9 GB of graphics memory while running |
 | Protocol | HTTP, OpenAI transcription format |
 | Scripts | `start.bat` opens `start.ps1`, which runs the server and its icon near the clock. `stop.ps1` stops the server |
@@ -68,9 +69,11 @@ Answer with `verbose_json` (shortened):
 }
 ```
 
-The text starts with a space and has a line break after each segment, so apps may want to trim it. A missing or unreadable file gives status 400.
+The text starts with a space and has a line break at the end, so apps may want to trim it. A missing or unreadable file gives status 400.
 
-**Silence:** Whisper can invent words when nobody speaks. In the test, one second of silence came back as "Thank you." There is no fix for this in the server.
+**Silence:** a recording without speech gives an empty text. Without the silence detector, Whisper invents words: two seconds of silence came back as "Thank you."
+
+**Language:** do not send a `language` that differs from the speech. Whisper then translates or garbles it. See [Accuracy](#accuracy).
 
 ## Performance
 
@@ -87,7 +90,24 @@ Measured on 2026-12-25 on the RTX 4050 laptop, plugged in, with little else usin
 The first four rows are the median of 6 requests in a row. The last row is from 3 requests, and is closest to normal use with a voice companion.
 
 - Setting `language` saves about 0.15 seconds. Leave it out if you switch between languages.
-- Not measured: on battery, with other AI programs or games running, with real microphone speech, or in Malay.
+- With LM Studio and Elaina open, the times were about the same on 2026-12-26.
+- Not measured: on battery, with a game running, or with your own microphone.
+
+## Accuracy
+
+Measured on 2026-12-26 with recordings of real speakers who read sentences aloud, from the [FLEURS](https://huggingface.co/datasets/google/fleurs) dev set. Lower is better. Malay and English count wrong words, Korean counts wrong characters.
+
+| 40 recordings each, current model | Malay | Korean | English |
+|---|---|---|---|
+| Language detected | 12.6% | 6.1% | 6.7% |
+| Request says `language=en` | 64.4% | 128.5% | 6.7% |
+
+| 14 recordings each, correct language given | Malay | Korean | English |
+|---|---|---|---|
+| `large-v3-turbo-q5_0` (current) | 11.3% | 6.0% | 6.9% |
+| `large-v3-q5_0` (full model, 1.1 GB) | 11.3% | 5.7% | 4.7% |
+
+The full model is not better for Malay, and it needs more graphics memory, so Turbo stays. Not measured: Malay and English mixed in one sentence, and noisy rooms.
 
 ## Connect Elaina
 
@@ -144,6 +164,7 @@ Installed on 2026-12-25. Only the server and its DLLs were kept from the zip. `b
 | File | SHA-256 |
 |---|---|
 | [whisper-cublas-12.4.0-bin-x64.zip](https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-cublas-12.4.0-bin-x64.zip) (whisper.cpp v1.9.2, 671 MB) | `443110ddaad70d4290ab2e77179e31cf712035bbc4fad56bb4519a90c917b39c` |
+| [ggml-silero-v6.2.0.bin](https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin) (0.9 MB, installed on 2026-12-26) | `2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987` |
 | [ggml-large-v3-turbo-q5_0.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin) (574 MB) | `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2` |
 
 More: [server options](https://github.com/ggml-org/whisper.cpp/tree/master/examples/server), [OpenAI format](https://platform.openai.com/docs/api-reference/audio/createTranscription).
