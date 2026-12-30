@@ -2,10 +2,11 @@
 # -Pause keeps the window open long enough to read (used by the desktop shortcut).
 param([switch]$Pause)
 
-$Exes = 'bin\whisper-server.exe', 'tinyasr-server\target\release\tinyasr-server.exe' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+# tinyasr-server.exe is the name that the server had before 2026-12-30.
+$Exes = 'tinyasr-server\target\release\globalstt-server.exe', 'tinyasr-server\target\release\tinyasr-server.exe', 'bin\whisper-server.exe' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $code = 0
 
-$running = Get-Process -Name 'whisper-server', 'tinyasr-server' -ErrorAction SilentlyContinue | Where-Object { $Exes -contains $_.Path }
+$running = Get-Process -Name 'globalstt-server', 'tinyasr-server', 'whisper-server' -ErrorAction SilentlyContinue | Where-Object { $Exes -contains $_.Path }
 if (-not $running) {
     Write-Host 'The speech-to-text server was not running.'
 } else {

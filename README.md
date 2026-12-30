@@ -9,16 +9,17 @@ It has two engines. **TinyASR is the default.** Both use the same address and fo
 | Best for | Malay, and Malay mixed with English | English, and languages that TinyASR does not have here |
 | Languages | English, Malay, Korean. On request also Indonesian, Spanish, Italian, Portuguese | About 100 |
 | Runs on | The processor, with about 0.2 GB of memory | The RTX 4050, with about 0.9 GB of graphics memory |
-| Program | `tinyasr-server`, a small Rust server in this project around Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) | `whisper-server.exe` from whisper.cpp v1.9.2 (CUDA 12.4) |
-| Model | One pack of about 40 MB for each group of languages | `ggml-large-v3-turbo-q5_0.bin` |
+| Model name | `tinyasr` | `whisper-large-v3-turbo` |
+| Program | Telegram's [TinyASR](https://github.com/dkaraush/tinyasr), built into `globalstt-server` | `whisper-server.exe` from whisper.cpp v1.9.2 (CUDA 12.4) |
+| Model files | One pack of about 40 MB for each group of languages | `ggml-large-v3-turbo-q5_0.bin` |
 
-`start.bat` opens `start.ps1`, which runs the engine and its icon near the clock. `stop.ps1` stops it.
+`globalstt-server`, a small Rust server in this project, answers the apps. It runs one engine at a time, and starts Whisper as a helper only when it is needed. `start.bat` opens `start.ps1`, which runs the server and its icon near the clock. `stop.ps1` stops it.
 
 ## Start, stop and check
 
 - **Start:** double-click `start.bat` in this folder, or **Start GlobalSTT** on the desktop. Both do the same. No window stays open. A GlobalSTT icon appears near the clock: orange while starting, green when ready.
 - **Stop:** right-click the icon and choose **Exit GlobalSTT**. This stops the server and frees its memory. **Stop GlobalSTT** on the desktop does the same.
-- **Change the engine:** right-click the icon and choose **Use Whisper** or **Use TinyASR**. The next start uses TinyASR again. To change that, edit the `$Default` line in `start.ps1`.
+- **Change the engine:** right-click the icon and choose **Use Whisper** or **Use TinyASR**. An app can also do it, see [Choose the engine from an app](#choose-the-engine-from-an-app). The icon shows which one runs. The next start uses TinyASR again. To change that, edit the `$Default` line in `start.ps1`.
 - **No icon?** Click the **^** arrow near the clock. To keep the icon in view, drag it next to the clock.
 - **Check:** open <http://127.0.0.1:8178/health>. It shows `"status":"ok"` when the server is ready.
 - **Log:** `D:\Projects\GlobalSTT\server.log`. It is replaced at each start. You can also right-click the icon and choose **Open log**.
@@ -34,7 +35,7 @@ The server does not start with Windows. Only programs on this computer can reach
 | `file` | The recording. Required. Tested with 16 kHz mono 16-bit WAV |
 | `response_format` | `json` (default) or `verbose_json` |
 | `language` | Optional, for example `en` or `ms`. Without it, the language is detected. TinyASR answers 400 for a language that it does not have |
-| `model` | Any text. The server ignores it |
+| `model` | `tinyasr` or `whisper-large-v3-turbo` uses that engine. With any other text, the engine that runs is used |
 | `timestamp_granularities[]` | Accepted, but not needed. `verbose_json` always has segments and words |
 
 No API key is needed. If an app sends one, it is ignored.
@@ -77,6 +78,14 @@ With Whisper, the text starts with a space and has a line break at the end, so a
 
 **Silence:** a recording without speech gives an empty text. Without its silence detector, Whisper invents words: two seconds of silence came back as "Thank you."
 
+### Choose the engine from an app
+
+`GET http://127.0.0.1:8178/v1/models` lists the installed engines in the OpenAI format, with `name`, `description` and `active` (true for the one that runs).
+
+If a request names the other engine, the server changes to it, then answers. Changing to Whisper adds about 1.5 seconds, the first time about 3. Changing to TinyASR adds about 0.7 seconds. The last request wins, also over the menu of the icon. Other requests wait, so apps that keep asking for different engines slow each other down. If the change fails, the answer is an error with status 500, and the old engine keeps running.
+
+`/health` answers 503 during a change.
+
 **Language:** do not send a `language` that differs from the speech. Whisper then translates or garbles it, and TinyASR gives nonsense. For Malay mixed with English, send `ms` or nothing, never `en`.
 
 ## Performance and accuracy
@@ -108,20 +117,20 @@ The recordings are from the [FLEURS](https://huggingface.co/datasets/google/fleu
 2. API key: `local`. The server ignores it, but the field cannot be empty.
 3. Base URL: `http://127.0.0.1:8178/v1/`. Keep the last `/`.
 4. Settings → Modules → Hearing → **OpenAI Compatible**.
-5. Model: `tinyasr`. The server ignores the name, but the field cannot be empty.
+5. Model: `tinyasr`. The name chooses the engine, so `whisper-large-v3-turbo` changes to Whisper.
 6. Turn on the microphone and select the input mode **Always on**.
 
 ## Connect another app
 
-Choose "OpenAI compatible" speech-to-text in the app. Use base URL `http://127.0.0.1:8178/v1` (some apps need a `/` at the end), and any text for the API key and the model.
+Choose "OpenAI compatible" speech-to-text in the app. Use base URL `http://127.0.0.1:8178/v1` (some apps need a `/` at the end), and any text for the API key. For the model, use a name from the table above, or any other text for the engine that runs.
 
 An app inside WSL or Docker may not reach this address, because the server listens only on Windows' own `127.0.0.1`.
 
 ## Change the Whisper model
 
 1. Download another `ggml-*.bin` file from <https://huggingface.co/ggerganov/whisper.cpp> into `models`. Names with `.en` understand English only.
-2. In `start.ps1`, change the file name in both `Whisper` lines that have it.
-3. Stop and start the server.
+2. In `tinyasr-server\src\whisper.rs`, change the file name in the `MODEL` line.
+3. Stop the server, build it again (see below), and start it.
 
 Larger models need more graphics memory, which other AI programs on this laptop also use.
 
@@ -132,7 +141,7 @@ Larger models need more graphics memory, which other AI programs on this laptop 
 3. Make a new `bin` folder. Copy `whisper-server.exe` and all the `.dll` files from the zip into it.
 4. Start the server and send a test recording. If it works, delete `bin-old`. If not, rename it back to `bin`.
 
-## Build or update TinyASR
+## Build the server or update TinyASR
 
 You need [Rust](https://rustup.rs). Stop the server first.
 
@@ -140,7 +149,7 @@ You need [Rust](https://rustup.rs). Stop the server first.
 cargo build --release --manifest-path D:\Projects\GlobalSTT\tinyasr-server\Cargo.toml
 ```
 
-To add a language, download its pack from [the TinyASR models](https://github.com/dkaraush/tinyasr/tree/main/models), unpack the `.gz` into `models\tinyasr`, and add it to the lists in `tinyasr-server\src\speech.rs` and `start.ps1`. The library source in `tinyasr-server\vendor` is a copy with one small change, which `GLOBALSTT-CHANGES.md` describes.
+To add a language, download its pack from [the TinyASR models](https://github.com/dkaraush/tinyasr/tree/main/models), unpack the `.gz` into `models\tinyasr`, and add it to the lists in `tinyasr-server\src\speech.rs` and `engines.rs`. The library source in `tinyasr-server\vendor` is a copy with one small change, which `GLOBALSTT-CHANGES.md` describes.
 
 ## Problems and fixes
 
@@ -150,8 +159,8 @@ To add a language, download its pack from [the TinyASR models](https://github.co
 | Not enough graphics memory (the log shows `failed to allocate` or `out of memory`) | Close other AI programs or games, then start again. `nvidia-smi` shows the memory in use |
 | Whisper is slow, running on the CPU | The log should contain `loaded CUDA backend` and `using CUDA0 backend`. If not, update the NVIDIA driver and check that `ggml-cuda.dll` and the `cu*.dll` files are in `bin` |
 | A DLL is missing | Copy all the `.dll` files from the zip into `bin` again. If the name starts with `MSVCP` or `VCRUNTIME`, install the Microsoft Visual C++ Redistributable (x64) |
-| Whisper crashes at the first recording | whisper.cpp v1.9.2 does this when that recording has no speech and the app asks for `verbose_json`. `start.ps1` prevents it: it sends `warmup.wav` before the icon turns green |
-| `tinyasr-server.exe` is missing | Build it, see above |
+| Whisper crashes at the first recording | whisper.cpp v1.9.2 does this when that recording has no speech and the app asks for `verbose_json`. The server prevents it: it sends `warmup.wav` to Whisper first. If Whisper still stops, the server starts it again |
+| `globalstt-server.exe` is missing | Build it, see above |
 | Not ready after 60 seconds | Read the end of the log. Exit GlobalSTT before you try again |
 
 ## Remove it

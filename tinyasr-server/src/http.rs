@@ -10,8 +10,8 @@ const MAX_BODY: usize = 200 * 1024 * 1024;
 pub struct Request {
     pub method: String,
     pub path: String,
-    content_type: String,
-    body: Vec<u8>,
+    pub content_type: String,
+    pub body: Vec<u8>,
 }
 
 pub struct Part {
@@ -21,13 +21,13 @@ pub struct Part {
 
 pub struct Response {
     pub status: u16,
-    pub kind: &'static str,
+    pub kind: String,
     pub body: String,
 }
 
 impl Response {
     pub fn json(status: u16, body: String) -> Response {
-        Response { status, kind: "application/json", body }
+        Response { status, kind: "application/json".into(), body }
     }
 
     pub fn error(status: u16, message: &str) -> Response {
@@ -140,10 +140,12 @@ pub fn write(stream: &mut TcpStream, response: &Response) {
         400 => "Bad Request",
         404 => "Not Found",
         413 => "Payload Too Large",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
     let head = format!(
-        "HTTP/1.1 {} {reason}\r\nServer: tinyasr\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: content-type, authorization\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {reason}\r\nServer: globalstt\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: content-type, authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         response.status, response.kind, response.body.len()
     );
     // The client can be gone. Then there is nobody to tell.

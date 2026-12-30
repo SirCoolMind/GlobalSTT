@@ -2,7 +2,11 @@
 name = "tinyasr-server"
 version = "0.1.0"
 edition = "2024"
-description = "Serves TinyASR in the OpenAI transcription format on 127.0.0.1"
+description = "Serves TinyASR or Whisper in the OpenAI transcription format on 127.0.0.1"
+
+[[bin]]
+name = "globalstt-server"
+path = "src/main.rs"
 
 [dependencies]
 tinyasr = { path = "vendor/tinyasr" }

@@ -6,25 +6,11 @@ $Log    = Join-Path $Root 'server.log'
 $Port   = 8178
 $Health = "http://127.0.0.1:$Port/health"
 
-# Both engines use the same address and the same format, so apps need no change when you switch.
+$Exe    = Join-Path $Root 'tinyasr-server\target\release\globalstt-server.exe'
+
+# The menu names and the model ids of the two engines. The server runs one at a time.
 $Default = 'TinyASR'
-$Engines = [ordered]@{
-    TinyASR = @{
-        Exe       = Join-Path $Root 'tinyasr-server\target\release\tinyasr-server.exe'
-        Models    = @('en-es-it-pt.tzf', 'id-ms.tzf', 'ko.tzf', 'silero_vad.onnx', 'tinylid.bin' | ForEach-Object { Join-Path $Root "models\tinyasr\$_" })
-        Arguments = "--models `"$(Join-Path $Root 'models\tinyasr')`" --port $Port"
-    }
-    Whisper = @{
-        Exe       = Join-Path $Root 'bin\whisper-server.exe'
-        Models    = @('ggml-large-v3-turbo-q5_0.bin', 'ggml-silero-v6.2.0.bin' | ForEach-Object { Join-Path $Root "models\$_" })
-        # --vad finds the speech first, so silence gives no text.
-        # The server wraps lines after 60 characters, also in the middle of a word. --max-len and --split-on-word prevent it.
-        Arguments = "-m `"$(Join-Path $Root 'models\ggml-large-v3-turbo-q5_0.bin')`" -l auto --max-len 2000 --split-on-word --vad --vad-model `"$(Join-Path $Root 'models\ggml-silero-v6.2.0.bin')`" --host 127.0.0.1 --port $Port --inference-path /v1/audio/transcriptions"
-        # whisper.cpp v1.9.2 crashes when the first recording has no speech and the request asks for verbose_json.
-        # One recording with speech prevents it.
-        WarmUp    = Join-Path $Root 'warmup.wav'
-    }
-}
+$Engines = [ordered]@{ TinyASR = 'tinyasr'; Whisper = 'whisper-large-v3-turbo' }
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
@@ -45,20 +31,13 @@ function Get-LogEnd {
     if (Test-Path -LiteralPath $Log) { (Get-Content -LiteralPath $Log -Tail 12) -join "`n" }
 }
 
-# Gives the name and the process of the engine that runs, or nothing.
 function Get-OurServer {
-    foreach ($name in $Engines.Keys) {
-        $process = Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($Engines[$name].Exe)) -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -eq $Engines[$name].Exe } | Select-Object -First 1
-        if ($process) { return @{ Name = $name; Process = $process } }
-    }
+    Get-Process -Name 'globalstt-server' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Select-Object -First 1
 }
 
-# Gives the reason why an engine cannot start, or nothing.
-function Get-Problem([string]$Name) {
-    foreach ($file in @($Engines[$Name].Exe) + $Engines[$Name].Models + @($Engines[$Name].WarmUp)) {
-        if ($file -and -not (Test-Path -LiteralPath $file)) { return "$Name cannot start. Missing file: $file" }
-    }
+# Gives the reason why the server cannot start, or nothing.
+function Get-Problem {
+    if (-not (Test-Path -LiteralPath $Exe)) { return "Missing file: $Exe`n`nREADME.md tells how to build it." }
     $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($listener) {
         $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
@@ -66,23 +45,27 @@ function Get-Problem([string]$Name) {
     }
 }
 
-function Start-Engine([string]$Name) {
-    $engine = $Engines[$Name]
+function Start-Server {
     # cmd.exe only joins normal output and errors into one log file. It closes when the server stops.
-    $process = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /c `"`"$($engine.Exe)`" $($engine.Arguments) > `"$Log`" 2>&1`"" `
-        -WorkingDirectory (Split-Path $engine.Exe) -WindowStyle Hidden -PassThru
+    $process = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /c `"`"$Exe`" --root `"$Root`" --model $($Engines[$Default]) --port $Port > `"$Log`" 2>&1`"" `
+        -WorkingDirectory $Root -WindowStyle Hidden -PassThru
     [void]$process.Handle   # keeps the exit code readable later
     return $process
 }
 
-function Test-Ready {
+# Gives the status and the engine, for example 'ok' and 'TinyASR', or nothing if the server does not answer.
+function Get-Health {
     try {
         $request = [Net.WebRequest]::Create($Health)
         $request.Proxy = $null
         $request.Timeout = 500
-        $request.GetResponse().Close()
-        return $true
-    } catch { return $false }
+        try { $response = $request.GetResponse() }
+        catch [Net.WebException] { $response = $_.Exception.Response }   # 503 while an engine starts
+        $reader = New-Object IO.StreamReader $response.GetResponseStream()
+        $answer = $reader.ReadToEnd() | ConvertFrom-Json
+        $reader.Dispose()
+        return @{ Status = $answer.status; Engine = @($Engines.Keys | Where-Object { $Engines[$_] -eq $answer.model })[0] }
+    } catch { }
 }
 
 # Draws a white microphone on a coloured circle.
@@ -103,45 +86,34 @@ function New-MicIcon([string]$Colour) {
     [Drawing.Icon]::FromHandle($bitmap.GetHicon())
 }
 
-function Set-Status([string]$Text, $Icon) {
-    $tray.Text = "GlobalSTT - $($state.Engine) $Text"
+function Set-Status([string]$Engine, [string]$Status) {
+    if ($Engine -eq $state.Engine -and $Status -eq $state.Status) { return }
+    $state.Engine = $Engine
+    $state.Status = $Status
+    $tray.Text = "GlobalSTT - $Engine $Status"
     $statusItem.Text = $tray.Text
-    foreach ($name in $Engines.Keys) { $engineItems[$name].Checked = $name -eq $state.Engine }
-    $tray.Icon = $Icon
+    foreach ($name in $Engines.Keys) { $engineItems[$name].Checked = $name -eq $Engine }
+    if ($Status -eq 'ready') {
+        $tray.Icon = $readyIcon
+        $tray.ShowBalloonTip(3000, 'GlobalSTT', "Speech-to-text is ready ($Engine).", 'Info')
+    } else {
+        $tray.Icon = $busyIcon
+    }
 }
 
-# Starts to watch an engine. Launched: this script started it, so its exit code is known.
-function Watch-Engine([string]$Name, $Process, [bool]$Launched) {
-    $state.Engine = $Name; $state.Process = $Process; $state.Launched = $Launched
-    $state.Ready = $false; $state.Warned = $false; $state.Clock = [Diagnostics.Stopwatch]::StartNew()
-    Set-Status 'starting' $busyIcon
-}
-
-function Stop-Engine {
+function Stop-Server {
     & (Join-Path $Root 'stop.ps1') | Out-Null
     if ($LASTEXITCODE -eq 0) { return $true }
     Show-Message 'The server could not be stopped. Try again, or end it in Task Manager.'
     return $false
 }
 
+# Asks the server to change the engine. curl.exe waits for it in the background, so the menu keeps working.
 function Switch-Engine([string]$Name) {
-    if ($Name -eq $state.Engine) { return }
-    $timer.Stop()
-    if (Stop-Engine) {
-        # The old engine keeps the log file and the port for a moment after it stops.
-        [void]$state.Process.WaitForExit(10000)
-        $wait = [Diagnostics.Stopwatch]::StartNew()
-        do {
-            $problem = Get-Problem $Name
-            if ($problem) { Start-Sleep -Milliseconds 200 }
-        } while ($problem -and $wait.Elapsed.TotalSeconds -lt 5)
-        if ($problem) {
-            Close-Tray $problem
-            return
-        }
-        Watch-Engine $Name (Start-Engine $Name) $true
-    }
-    $timer.Start()
+    if ($Name -eq $state.Engine -or $state.Change) { return }
+    $state.Change = Start-Process -FilePath curl.exe -WindowStyle Hidden -PassThru `
+        -ArgumentList "--silent --fail --noproxy * --max-time 90 --output NUL --request POST http://127.0.0.1:$Port/v1/models/$($Engines[$Name])/load"
+    [void]$state.Change.Handle
 }
 
 function Close-Tray([string]$Message) {
@@ -163,7 +135,7 @@ if (-not $isFirst) {
 # If a server already runs without an icon, use it. Do not start a second one.
 $running = Get-OurServer
 if (-not $running) {
-    $problem = Get-Problem $Default
+    $problem = Get-Problem
     if ($problem) {
         Unlock-Start
         Show-Message $problem
@@ -190,8 +162,10 @@ $exitItem = $menu.Items.Add('Exit GlobalSTT')
 
 $tray = New-Object Windows.Forms.NotifyIcon
 $tray.ContextMenuStrip = $menu
-$state = @{}
-if ($running) { Watch-Engine $running.Name $running.Process $false } else { Watch-Engine $Default (Start-Engine $Default) $true }
+# Launched: this script started the server, so its exit code is known.
+$state = @{ Launched = -not $running; Warned = $false; Clock = [Diagnostics.Stopwatch]::StartNew() }
+$state.Process = if ($running) { $running } else { Start-Server }
+Set-Status $Default 'starting'
 $tray.Visible = $true
 
 $timer = New-Object Windows.Forms.Timer
@@ -201,7 +175,7 @@ $logItem.add_Click({ Start-Process notepad.exe -ArgumentList "`"$Log`"" })
 
 $exitItem.add_Click({
     $timer.Stop()
-    if (Stop-Engine) { Close-Tray } else { $timer.Start() }
+    if (Stop-Server) { Close-Tray } else { $timer.Start() }
 })
 
 $timer.add_Tick({
@@ -214,14 +188,17 @@ $timer.add_Tick({
         }
         return
     }
-    if ($state.Ready) { return }
+    if ($state.Change -and $state.Change.HasExited) {
+        $failed = $state.Change.ExitCode -ne 0
+        $state.Change = $null
+        if ($failed) { Show-Message "The engine could not be changed. End of the log:`n`n$(Get-LogEnd)" 'Warning' }
+    }
 
-    if (Test-Ready) {
-        $warmUp = $Engines[$state.Engine].WarmUp
-        if ($warmUp) { & curl.exe --silent --noproxy '*' --max-time 30 --output NUL --form "file=@$warmUp" "http://127.0.0.1:$Port/v1/audio/transcriptions" }
-        $state.Ready = $true
-        Set-Status 'ready' $readyIcon
-        $tray.ShowBalloonTip(3000, 'GlobalSTT', "Speech-to-text is ready ($($state.Engine)).", 'Info')
+    # An app can also change the engine, so the icon always follows what the server says.
+    $now = Get-Health
+    if ($now.Engine) {
+        $state.Warned = $true
+        Set-Status $now.Engine $(if ($now.Status -eq 'ok') { 'ready' } else { $now.Status })
     } elseif (-not $state.Warned -and $state.Clock.Elapsed.TotalSeconds -ge 60) {
         $state.Warned = $true
         Show-Message "The server is not ready after 60 seconds. It may still be loading. End of the log:`n`n$(Get-LogEnd)" 'Warning'
