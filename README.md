@@ -16,8 +16,8 @@ It has two engines. **TinyASR is the default.** Both use the same address and fo
 
 ## Start, stop and check
 
-- **Start:** double-click `start.bat` in this folder, or **Start Whisper** on the desktop. Both do the same. No window stays open. A GlobalSTT icon appears near the clock: orange while starting, green when ready.
-- **Stop:** right-click the icon and choose **Exit GlobalSTT**. This stops the server and frees its memory. **Stop Whisper** on the desktop does the same.
+- **Start:** double-click `start.bat` in this folder, or **Start GlobalSTT** on the desktop. Both do the same. No window stays open. A GlobalSTT icon appears near the clock: orange while starting, green when ready.
+- **Stop:** right-click the icon and choose **Exit GlobalSTT**. This stops the server and frees its memory. **Stop GlobalSTT** on the desktop does the same.
 - **Change the engine:** right-click the icon and choose **Use Whisper** or **Use TinyASR**. The next start uses TinyASR again. To change that, edit the `$Default` line in `start.ps1`.
 - **No icon?** Click the **^** arrow near the clock. To keep the icon in view, drag it next to the clock.
 - **Check:** open <http://127.0.0.1:8178/health>. It shows `"status":"ok"` when the server is ready.
@@ -158,7 +158,7 @@ To add a language, download its pack from [the TinyASR models](https://github.co
 
 1. Right-click the icon and choose **Exit GlobalSTT**.
 2. Delete the folder `D:\Projects\GlobalSTT`. This is also the git project folder, so to keep the project, delete only `bin`, `models`, `experiments`, `tinyasr-server\target` and `server.log`.
-3. Delete the shortcuts **Start Whisper** and **Stop Whisper** from the desktop.
+3. Delete the shortcuts **Start GlobalSTT** and **Stop GlobalSTT** from the desktop.
 
 Nothing else was installed.
 
