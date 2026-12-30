@@ -5,3 +5,6 @@
 
 # Written at each start
 /server.log
+
+# Built by cargo
+/tinyasr-server/target/

@@ -2,21 +2,25 @@
 
 One speech-to-text server for the personal apps on this laptop. An app sends a recording and gets the text back. Everything stays on this computer, and the server runs only when you start it.
 
-| Part | What is used |
-|---|---|
-| Server | `whisper-server.exe` from whisper.cpp v1.9.2 (Windows x64, CUDA 12.4) |
-| Model | `ggml-large-v3-turbo-q5_0.bin`: Whisper large-v3-turbo, compressed |
-| Silence detector | `ggml-silero-v6.2.0.bin`: finds the parts with speech, on the processor |
-| Hardware | NVIDIA RTX 4050. Uses about 0.9 GB of graphics memory while running |
-| Protocol | HTTP, OpenAI transcription format |
-| Scripts | `start.bat` opens `start.ps1`, which runs the server and its icon near the clock. `stop.ps1` stops the server |
+It has two engines. **TinyASR is the default.** Both use the same address and format, so apps need no change when you switch.
+
+| | TinyASR (default) | Whisper |
+|---|---|---|
+| Best for | Malay, and Malay mixed with English | English, and languages that TinyASR does not have here |
+| Languages | English, Malay, Korean. On request also Indonesian, Spanish, Italian, Portuguese | About 100 |
+| Runs on | The processor, with about 0.2 GB of memory | The RTX 4050, with about 0.9 GB of graphics memory |
+| Program | `tinyasr-server`, a small Rust server in this project around Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) | `whisper-server.exe` from whisper.cpp v1.9.2 (CUDA 12.4) |
+| Model | One pack of about 40 MB for each group of languages | `ggml-large-v3-turbo-q5_0.bin` |
+
+`start.bat` opens `start.ps1`, which runs the engine and its icon near the clock. `stop.ps1` stops it.
 
 ## Start, stop and check
 
 - **Start:** double-click `start.bat` in this folder, or **Start Whisper** on the desktop. Both do the same. No window stays open. A GlobalSTT icon appears near the clock: orange while starting, green when ready.
-- **Stop:** right-click the icon and choose **Exit GlobalSTT**. This stops the server and frees the graphics memory. **Stop Whisper** on the desktop does the same.
+- **Stop:** right-click the icon and choose **Exit GlobalSTT**. This stops the server and frees its memory. **Stop Whisper** on the desktop does the same.
+- **Change the engine:** right-click the icon and choose **Use Whisper** or **Use TinyASR**. The next start uses TinyASR again. To change that, edit the `$Default` line in `start.ps1`.
 - **No icon?** Click the **^** arrow near the clock. To keep the icon in view, drag it next to the clock.
-- **Check:** open <http://127.0.0.1:8178/health>. It shows `{"status":"ok"}` when the server is ready.
+- **Check:** open <http://127.0.0.1:8178/health>. It shows `"status":"ok"` when the server is ready.
 - **Log:** `D:\Projects\GlobalSTT\server.log`. It is replaced at each start. You can also right-click the icon and choose **Open log**.
 
 The server does not start with Windows. Only programs on this computer can reach it.
@@ -29,7 +33,7 @@ The server does not start with Windows. Only programs on this computer can reach
 |---|---|
 | `file` | The recording. Required. Tested with 16 kHz mono 16-bit WAV |
 | `response_format` | `json` (default) or `verbose_json` |
-| `language` | Optional, for example `en` or `ms`. Without it, the language is detected |
+| `language` | Optional, for example `en` or `ms`. Without it, the language is detected. TinyASR answers 400 for a language that it does not have |
 | `model` | Any text. The server ignores it |
 | `timestamp_granularities[]` | Accepted, but not needed. `verbose_json` always has segments and words |
 
@@ -69,45 +73,34 @@ Answer with `verbose_json` (shortened):
 }
 ```
 
-The text starts with a space and has a line break at the end, so apps may want to trim it. A missing or unreadable file gives status 400.
+With Whisper, the text starts with a space and has a line break at the end, so apps may want to trim it. The `avg_logprob` scores of the two engines are not on the same scale. In the tests, TinyASR gave -0.2 for clear speech and -1.2 for the worst. A missing or unreadable file gives status 400.
 
-**Silence:** a recording without speech gives an empty text. Without the silence detector, Whisper invents words: two seconds of silence came back as "Thank you."
+**Silence:** a recording without speech gives an empty text. Without its silence detector, Whisper invents words: two seconds of silence came back as "Thank you."
 
-**Language:** do not send a `language` that differs from the speech. Whisper then translates or garbles it. See [Accuracy](#accuracy).
+**Language:** do not send a `language` that differs from the speech. Whisper then translates or garbles it, and TinyASR gives nonsense. For Malay mixed with English, send `ms` or nothing, never `en`.
 
-## Performance
+## Performance and accuracy
 
-Measured on 2026-12-25 on the RTX 4050 laptop, plugged in, with little else using the graphics card. The recordings were a clear English computer voice. Times are from sending the recording to getting the text.
+Measured on 2026-12-30 on the RTX 4050 laptop, with recordings of real people. The engine detected the language. "Wrong" counts words, and for Korean it counts characters. Lower is better. The time is for a typical recording of the group.
 
-| Recording | Language detected | `language=en` |
-|---|---|---|
-| 2 seconds | 0.30 s | 0.17 s |
-| 5 seconds | 0.33 s | 0.20 s |
-| 17 seconds | 0.47 s | 0.34 s |
-| 70 seconds | 1.35 s | 1.21 s |
-| 5 seconds, after a 6-second pause | about 0.6 s | about 0.4 s |
+| Speech | Recordings | TinyASR wrong | Whisper wrong | TinyASR time | Whisper time |
+|---|---|---|---|---|---|
+| Malay mixed with English, parliament | 24 | **7.3%** | 12.0% | 0.38 s | 0.61 s |
+| Malay mixed with English, casual talk | 26 | **29.1%** | 32.3% | 0.20 s | 0.51 s |
+| Malay, parliament | 40 | **7.2%** | 12.1% | 0.34 s | 0.61 s |
+| Malay, read aloud | 40 | **9.1%** | 10.5% | 0.31 s | 0.59 s |
+| Korean, read aloud | 40 | 3.8% | 3.9% | 0.49 s | 0.64 s |
+| English, read aloud | 40 | 7.2% | **6.5%** | 0.15 s | 0.54 s |
+| English, audiobooks | 73 | 8.3% | **4.6%** | 0.17 s | 0.50 s |
 
-The first four rows are the median of 6 requests in a row. The last row is from 3 requests, and is closest to normal use with a voice companion.
+- Only the differences in "Malay, parliament" and "English, audiobooks" are certain. The others can be chance, because the groups are small.
+- TinyASR's rule for choosing between Malay and English was set with these same recordings. Its mixed results can be a little too good.
+- The times of the two engines are from separate runs. With the processor busy, TinyASR took up to 0.35 s longer, and was then slower than Whisper for Korean.
+- For a long recording of 70 seconds, Whisper is faster: 1.4 s against about 2 s.
+- Whisper's full model `large-v3-q5_0` was not better than Turbo for Malay in a test on 2026-12-26.
+- Not measured: your own voice, noisy rooms, Korean mixed with other languages, and battery power.
 
-- Setting `language` saves about 0.15 seconds. Leave it out if you switch between languages.
-- With LM Studio and Elaina open, the times were about the same on 2026-12-26.
-- Not measured: on battery, with a game running, or with your own microphone.
-
-## Accuracy
-
-Measured on 2026-12-26 with recordings of real speakers who read sentences aloud, from the [FLEURS](https://huggingface.co/datasets/google/fleurs) dev set. Lower is better. Malay and English count wrong words, Korean counts wrong characters.
-
-| 40 recordings each, current model | Malay | Korean | English |
-|---|---|---|---|
-| Language detected | 12.6% | 6.1% | 6.7% |
-| Request says `language=en` | 64.4% | 128.5% | 6.7% |
-
-| 14 recordings each, correct language given | Malay | Korean | English |
-|---|---|---|---|
-| `large-v3-turbo-q5_0` (current) | 11.3% | 6.0% | 6.9% |
-| `large-v3-q5_0` (full model, 1.1 GB) | 11.3% | 5.7% | 4.7% |
-
-The full model is not better for Malay, and it needs more graphics memory, so Turbo stays. Not measured: Malay and English mixed in one sentence, and noisy rooms.
+The recordings are from the [FLEURS](https://huggingface.co/datasets/google/fleurs) dev set, the Malaysian Hansard set of [Speech-Benchmark](https://huggingface.co/datasets/mesolitica/Speech-Benchmark), a [Malay conversation corpus](https://huggingface.co/datasets/malaysia-ai/malay-conversational-speech-corpus), and LibriSpeech.
 
 ## Connect Elaina
 
@@ -115,7 +108,7 @@ The full model is not better for Malay, and it needs more graphics memory, so Tu
 2. API key: `local`. The server ignores it, but the field cannot be empty.
 3. Base URL: `http://127.0.0.1:8178/v1/`. Keep the last `/`.
 4. Settings → Modules → Hearing → **OpenAI Compatible**.
-5. Model: `whisper-large-v3-turbo`. The server ignores the name, but the field cannot be empty.
+5. Model: `tinyasr`. The server ignores the name, but the field cannot be empty.
 6. Turn on the microphone and select the input mode **Always on**.
 
 ## Connect another app
@@ -124,10 +117,10 @@ Choose "OpenAI compatible" speech-to-text in the app. Use base URL `http://127.0
 
 An app inside WSL or Docker may not reach this address, because the server listens only on Windows' own `127.0.0.1`.
 
-## Change the model
+## Change the Whisper model
 
 1. Download another `ggml-*.bin` file from <https://huggingface.co/ggerganov/whisper.cpp> into `models`. Names with `.en` understand English only.
-2. In `start.ps1`, change the file name in the `$Model` line.
+2. In `start.ps1`, change the file name in both `Whisper` lines that have it.
 3. Stop and start the server.
 
 Larger models need more graphics memory, which other AI programs on this laptop also use.
@@ -139,32 +132,49 @@ Larger models need more graphics memory, which other AI programs on this laptop 
 3. Make a new `bin` folder. Copy `whisper-server.exe` and all the `.dll` files from the zip into it.
 4. Start the server and send a test recording. If it works, delete `bin-old`. If not, rename it back to `bin`.
 
+## Build or update TinyASR
+
+You need [Rust](https://rustup.rs). Stop the server first.
+
+```powershell
+cargo build --release --manifest-path D:\Projects\GlobalSTT\tinyasr-server\Cargo.toml
+```
+
+To add a language, download its pack from [the TinyASR models](https://github.com/dkaraush/tinyasr/tree/main/models), unpack the `.gz` into `models\tinyasr`, and add it to the lists in `tinyasr-server\src\speech.rs` and `start.ps1`. The library source in `tinyasr-server\vendor` is a copy with one small change, which `GLOBALSTT-CHANGES.md` describes.
+
 ## Problems and fixes
 
 | Problem | What to do |
 |---|---|
 | Port 8178 is in use | A message names the program that uses it. Close that program, or change `$Port` in `start.ps1` and the address in your apps |
 | Not enough graphics memory (the log shows `failed to allocate` or `out of memory`) | Close other AI programs or games, then start again. `nvidia-smi` shows the memory in use |
-| Slow, running on the CPU | The log should contain `loaded CUDA backend` and `using CUDA0 backend`. If not, update the NVIDIA driver and check that `ggml-cuda.dll` and the `cu*.dll` files are in `bin` |
+| Whisper is slow, running on the CPU | The log should contain `loaded CUDA backend` and `using CUDA0 backend`. If not, update the NVIDIA driver and check that `ggml-cuda.dll` and the `cu*.dll` files are in `bin` |
 | A DLL is missing | Copy all the `.dll` files from the zip into `bin` again. If the name starts with `MSVCP` or `VCRUNTIME`, install the Microsoft Visual C++ Redistributable (x64) |
+| Whisper crashes at the first recording | whisper.cpp v1.9.2 does this when that recording has no speech and the app asks for `verbose_json`. `start.ps1` prevents it: it sends `warmup.wav` before the icon turns green |
+| `tinyasr-server.exe` is missing | Build it, see above |
 | Not ready after 60 seconds | Read the end of the log. Exit GlobalSTT before you try again |
 
 ## Remove it
 
 1. Right-click the icon and choose **Exit GlobalSTT**.
-2. Delete the folder `D:\Projects\GlobalSTT`. This is also the git project folder, so to keep the project, delete only `bin`, `models` and `server.log`.
+2. Delete the folder `D:\Projects\GlobalSTT`. This is also the git project folder, so to keep the project, delete only `bin`, `models`, `experiments`, `tinyasr-server\target` and `server.log`.
 3. Delete the shortcuts **Start Whisper** and **Stop Whisper** from the desktop.
 
 Nothing else was installed.
 
 ## Versions, downloads and hashes
 
-Installed on 2026-12-25. Only the server and its DLLs were kept from the zip. `bin` and `models` are not in git because they are too large: after a fresh clone, download both files again, check the hashes, and put them in those folders.
+Installed on 2026-12-25. Only the server and its DLLs were kept from the zip. `bin` and `models` are not in git because they are too large: after a fresh clone, download the files again, check the hashes, and put them in those folders. Unpack the TinyASR files (`.gz`) into `models\tinyasr`, and build the server.
 
 | File | SHA-256 |
 |---|---|
 | [whisper-cublas-12.4.0-bin-x64.zip](https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-cublas-12.4.0-bin-x64.zip) (whisper.cpp v1.9.2, 671 MB) | `443110ddaad70d4290ab2e77179e31cf712035bbc4fad56bb4519a90c917b39c` |
 | [ggml-silero-v6.2.0.bin](https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin) (0.9 MB, installed on 2026-12-26) | `2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987` |
 | [ggml-large-v3-turbo-q5_0.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin) (574 MB) | `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2` |
+| [en-es-it-pt.tzf.gz](https://github.com/dkaraush/tinyasr/raw/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/en-es-it-pt.tzf.gz) (TinyASR, installed on 2026-12-30) | `7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20` |
+| [id-ms.tzf.gz](https://github.com/dkaraush/tinyasr/raw/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/id-ms.tzf.gz) (TinyASR, installed on 2026-12-30) | `6182c427226c7ac59e92690fb86cde8414eba8ecb41af1d048bfb19d0e552756` |
+| [ko.tzf.gz](https://github.com/dkaraush/tinyasr/raw/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/ko.tzf.gz) (TinyASR, installed on 2026-12-30) | `90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0` |
+| [silero_vad.onnx.gz](https://github.com/dkaraush/tinyasr/raw/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/silero_vad.onnx.gz) (TinyASR, installed on 2026-12-30) | `4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13` |
+| [tinylid.bin.gz](https://github.com/dkaraush/tinyasr/raw/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/tinylid.bin.gz) (TinyASR, installed on 2026-12-30) | `3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79` |
 
 More: [server options](https://github.com/ggml-org/whisper.cpp/tree/master/examples/server), [OpenAI format](https://platform.openai.com/docs/api-reference/audio/createTranscription).

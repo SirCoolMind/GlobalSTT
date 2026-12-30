@@ -1,0 +1,13 @@
+[package]
+name = "tinyasr-server"
+version = "0.1.0"
+edition = "2024"
+description = "Serves TinyASR in the OpenAI transcription format on 127.0.0.1"
+
+[dependencies]
+tinyasr = { path = "vendor/tinyasr" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
